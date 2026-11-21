@@ -184,7 +184,6 @@ impl SingleThreadResume for Vm {
 
 impl SingleThreadSingleStep for Vm {
     fn step(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
-        println!("stepping boss");
         self.vcpu_fd
             .set_guest_debug(&kvm_bindings::kvm_guest_debug {
                 control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_SINGLESTEP | KVM_GUESTDBG_USE_SW_BP,
@@ -212,6 +211,7 @@ impl Vm {
                     }
 
                     if self.stepping {
+                        self.stepping = false;
                         return BaseStopReason::DoneStep;
                     }
                 }

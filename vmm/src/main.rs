@@ -216,9 +216,6 @@ fn main() {
     regs.rflags = 2;
     vcpu_fd.set_regs(&regs).unwrap();
 
-    // let mut debugger = Debugger::initialize(&vcpu_fd).unwrap();
-    // debugger.run(None, &vcpu_fd, &guest_memory).unwrap();
-
     vcpu_fd
         .set_guest_debug(&kvm_bindings::kvm_guest_debug {
             control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_USE_SW_BP,
@@ -237,6 +234,4 @@ fn main() {
 
     stub.run_blocking::<MyGdbBlockingEventLoop>(&mut vm)
         .unwrap();
-
-    // 6. Run code on the vCPU.
 }
