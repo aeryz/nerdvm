@@ -9,7 +9,7 @@ use gdbstub::{
                 BaseOps,
                 singlethread::{SingleThreadBase, SingleThreadResume, SingleThreadSingleStep},
             },
-            breakpoints::{Breakpoints, BreakpointsOps, SwBreakpoint},
+            breakpoints::{Breakpoints, SwBreakpoint},
         },
     },
 };

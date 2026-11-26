@@ -24,8 +24,28 @@
         cargo = toolchain;
         rustc = toolchain;
       };
+      debugKernel = pkgs.linux.override {
+        enableCommonConfig = false;
+        defconfig = "x86_64_defconfig";
+        structuredExtraConfig = with pkgs.lib.kernel; {
+          DEBUG_KERNEL = yes;
+          DEBUG_INFO_NONE = no;
+          DEBUG_INFO = yes;
+          DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT = yes;
+          GDB_SCRIPTS = yes;
+          RANDOMIZE_BASE = no;
+        };
+      };
     in {
       packages.${system} = {
+        debug-kernel = pkgs.runCommand "debug-kernel-${debugKernel.version}" { } ''
+          mkdir -p $out
+          ln -s ${debugKernel}/bzImage $out/bzImage
+          ln -s ${debugKernel.dev}/vmlinux $out/vmlinux
+          ln -s ${debugKernel.dev}/lib/modules/${debugKernel.modDirVersion}/source $out/source
+          ln -s ${debugKernel.dev}/lib/modules/${debugKernel.modDirVersion}/build/.config $out/config
+        '';
+
         extract-vmlinux = pkgs.linux-scripts.overrideAttrs (old: {
           meta = old.meta // {
             mainProgram = "extract-vmlinux";
