@@ -103,6 +103,7 @@ impl<'a> Breakpoints for DebugVm<'a> {
 }
 
 impl<'a> SwBreakpoint for DebugVm<'a> {
+    #[tracing::instrument(target = "gdb", skip(self, _kind))]
     fn add_sw_breakpoint(
         &mut self,
         addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
@@ -126,6 +127,7 @@ impl<'a> SwBreakpoint for DebugVm<'a> {
         Ok(true)
     }
 
+    #[tracing::instrument(target = "gdb", skip(self, _kind))]
     fn remove_sw_breakpoint(
         &mut self,
         addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
@@ -187,6 +189,7 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
         todo!()
     }
 
+    #[tracing::instrument(target = "gdb", skip(self, data))]
     fn read_addrs(
         &mut self,
         start_addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
@@ -203,6 +206,7 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
         Ok(data.len())
     }
 
+    #[tracing::instrument(target = "gdb", skip(self, _data))]
     fn write_addrs(
         &mut self,
         _start_addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
@@ -219,8 +223,8 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
 }
 
 impl<'a> SingleThreadResume for DebugVm<'a> {
+    #[tracing::instrument(target = "gdb", skip_all)]
     fn resume(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
-        println!("Got resume back");
         if self.stepping {
             self.vm
                 .vcpu_fd
@@ -241,6 +245,7 @@ impl<'a> SingleThreadResume for DebugVm<'a> {
 }
 
 impl<'a> SingleThreadSingleStep for DebugVm<'a> {
+    #[tracing::instrument(target = "gdb", skip_all)]
     fn step(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
         println!("Stepping in");
         self.stepping = true;
