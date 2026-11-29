@@ -40,7 +40,7 @@ fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
         GuestMemoryMmap::from_ranges(&[(GuestAddress(RAM_GUEST_ADDR), KERNEL_IMAGE_MEMSIZE)])
             .unwrap();
     let mut kernel_image = vec![];
-    kernel_image.extend_from_slice(include_bytes!("../../vmlinuz-virt"));
+    kernel_image.extend_from_slice(include_bytes!("../../result/bzImage"));
     let result = linux_loader::loader::BzImage::load(
         &guest_memory,
         None,
