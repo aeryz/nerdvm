@@ -50,7 +50,6 @@ impl<'a> DebugVm<'a> {
                 return Some(BaseStopReason::SwBreak(()));
             }
 
-            println!("here???");
             if self.stepping {
                 return Some(BaseStopReason::DoneStep);
             }
@@ -103,13 +102,12 @@ impl<'a> Breakpoints for DebugVm<'a> {
 }
 
 impl<'a> SwBreakpoint for DebugVm<'a> {
-    #[tracing::instrument(target = "gdb", skip(self, _kind))]
+    #[tracing::instrument(level = "debug", target = "gdb", skip(self, _kind))]
     fn add_sw_breakpoint(
         &mut self,
         addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
         _kind: <Self::Arch as gdbstub::arch::Arch>::BreakpointKind,
     ) -> gdbstub::target::TargetResult<bool, Self> {
-        println!("add bp");
         let mut byte = [0u8];
         let _ = self
             .vm
@@ -127,13 +125,12 @@ impl<'a> SwBreakpoint for DebugVm<'a> {
         Ok(true)
     }
 
-    #[tracing::instrument(target = "gdb", skip(self, _kind))]
+    #[tracing::instrument(level = "debug", target = "gdb", skip(self, _kind))]
     fn remove_sw_breakpoint(
         &mut self,
         addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
         _kind: <Self::Arch as gdbstub::arch::Arch>::BreakpointKind,
     ) -> gdbstub::target::TargetResult<bool, Self> {
-        println!("remove bp");
         let byte = self.breakpoints.remove(&addr).unwrap();
         self.vm
             .guest_memory
@@ -189,16 +186,12 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
         todo!()
     }
 
-    #[tracing::instrument(target = "gdb", skip(self, data))]
+    #[tracing::instrument(level = "debug", target = "gdb", skip(self, data))]
     fn read_addrs(
         &mut self,
         start_addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
         data: &mut [u8],
     ) -> gdbstub::target::TargetResult<usize, Self> {
-        println!(
-            "[GDB] reading addrs from {start_addr} for {} bytes",
-            data.len()
-        );
         self.vm
             .guest_memory
             .read_slice(data, GuestAddress(start_addr))
@@ -206,7 +199,7 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
         Ok(data.len())
     }
 
-    #[tracing::instrument(target = "gdb", skip(self, _data))]
+    #[tracing::instrument(level = "debug", target = "gdb", skip(self, _data))]
     fn write_addrs(
         &mut self,
         _start_addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
@@ -223,7 +216,7 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
 }
 
 impl<'a> SingleThreadResume for DebugVm<'a> {
-    #[tracing::instrument(target = "gdb", skip_all)]
+    #[tracing::instrument(level = "debug", target = "gdb", skip_all)]
     fn resume(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
         if self.stepping {
             self.vm
@@ -245,9 +238,8 @@ impl<'a> SingleThreadResume for DebugVm<'a> {
 }
 
 impl<'a> SingleThreadSingleStep for DebugVm<'a> {
-    #[tracing::instrument(target = "gdb", skip_all)]
+    #[tracing::instrument(level = "debug", target = "gdb", skip_all)]
     fn step(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
-        println!("Stepping in");
         self.stepping = true;
         self.vm
             .vcpu_fd

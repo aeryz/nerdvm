@@ -24,7 +24,7 @@
         cargo = toolchain;
         rustc = toolchain;
       };
-      debugKernel = pkgs.linux.override {
+      debugKernel = (pkgs.linux.override {
         enableCommonConfig = false;
         defconfig = "x86_64_defconfig";
         structuredExtraConfig = with pkgs.lib.kernel; {
@@ -35,7 +35,11 @@
           GDB_SCRIPTS = yes;
           RANDOMIZE_BASE = no;
         };
-      };
+      }).overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          patchShebangs lib/tests/module/gen_test_kallsyms.sh
+        '';
+      });
     in {
       packages.${system} = {
         debug-kernel = pkgs.runCommand "debug-kernel-${debugKernel.version}" { } ''

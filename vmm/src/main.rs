@@ -10,6 +10,8 @@ use linux_loader::configurator::BootParams;
 use linux_loader::configurator::linux::LinuxBootConfigurator;
 use linux_loader::loader::KernelLoader;
 use linux_loader::loader::KernelLoaderResult;
+use tracing_subscriber::fmt::format::FmtSpan;
+use tracing_subscriber::{filter::EnvFilter, layer::SubscriberExt};
 use vm_memory::GuestAddress;
 use vm_memory::GuestMemoryBackend;
 
@@ -59,6 +61,14 @@ fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
 }
 
 fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("vmm=info")),
+        )
+        .with_span_events(FmtSpan::ENTER)
+        .with_writer(std::io::stderr)
+        .init();
+
     let (kernel_loader_result, guest_memory) = create_memory();
 
     let kvm = Kvm::new().unwrap();
