@@ -1,10 +1,6 @@
-mod debugger;
+mod debug;
 mod vmm;
 
-use gdbstub::stub::GdbStub;
-use gdbstub::stub::SingleThreadStopReason;
-use gdbstub::stub::run_blocking;
-use gdbstub::target::Target;
 use kvm_bindings::KVM_GUESTDBG_ENABLE;
 use kvm_bindings::KVM_GUESTDBG_USE_SW_BP;
 use kvm_ioctls::Kvm;
@@ -17,14 +13,12 @@ use linux_loader::loader::KernelLoaderResult;
 use vm_memory::GuestAddress;
 use vm_memory::GuestMemoryBackend;
 
-use std::collections::HashMap;
 use std::io::Cursor;
-use std::net::TcpListener;
-use std::net::TcpStream;
 
 use kvm_bindings::KVM_MEM_LOG_DIRTY_PAGES;
 use kvm_bindings::kvm_userspace_memory_region;
 
+use crate::debug::DebugVm;
 use crate::vmm::Vm;
 
 type GuestMemoryMmap = vm_memory::GuestMemoryMmap<()>;
@@ -38,51 +32,6 @@ const KERNEL_IMAGE_MEMSIZE: usize = 128 * 1024 * 1024;
 // 0x2000: Page table
 // 0x3000: Page table
 // 0x4000: Page table
-
-enum MyGdbBlockingEventLoop {}
-
-impl run_blocking::BlockingEventLoop for MyGdbBlockingEventLoop {
-    type Target = vmm::Vm;
-
-    type Connection = TcpStream;
-
-    type StopReason = SingleThreadStopReason<u64>;
-
-    fn wait_for_stop_reason(
-        target: &mut Self::Target,
-        conn: &mut Self::Connection,
-    ) -> Result<
-        run_blocking::Event<Self::StopReason>,
-        run_blocking::WaitForStopReasonError<
-            <Self::Target as Target>::Error,
-            <Self::Connection as gdbstub::conn::Connection>::Error,
-        >,
-    > {
-        loop {
-            let stop_reason = target.run();
-            return Ok(run_blocking::Event::TargetStopped(stop_reason));
-        }
-    }
-
-    fn on_interrupt(
-        target: &mut Self::Target,
-    ) -> Result<Option<Self::StopReason>, <Self::Target as Target>::Error> {
-        todo!()
-    }
-}
-
-fn wait_for_gdb_connection(port: u16) -> anyhow::Result<TcpStream> {
-    let sockaddr = format!("localhost:{}", port);
-    eprintln!("Waiting for a GDB connection on {:?}...", sockaddr);
-    let sock = TcpListener::bind(sockaddr)?;
-    let (stream, addr) = sock.accept()?;
-
-    // Blocks until a GDB client connects via TCP.
-    // i.e: Running `target remote localhost:<port>` from the GDB prompt.
-
-    eprintln!("Debugger connected from {}", addr);
-    Ok(stream) // `TcpStream` implements `gdbstub::Connection`
-}
 
 fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
     let guest_memory =
@@ -131,7 +80,7 @@ fn main() {
     }
 
     // 4. Create one vCPU.
-    let mut vcpu_fd = vm.create_vcpu(0).unwrap();
+    let vcpu_fd = vm.create_vcpu(0).unwrap();
     let cpuid = kvm
         .get_supported_cpuid(kvm_bindings::KVM_MAX_CPUID_ENTRIES)
         .unwrap();
@@ -226,12 +175,7 @@ fn main() {
     let mut vm = Vm {
         vcpu_fd,
         guest_memory,
-        breakpoints: HashMap::new(),
-        stepping: false,
     };
 
-    let stub = GdbStub::<Vm, _>::new(wait_for_gdb_connection(8080).unwrap());
-
-    stub.run_blocking::<MyGdbBlockingEventLoop>(&mut vm)
-        .unwrap();
+    DebugVm::attach_blocking(&mut vm);
 }
