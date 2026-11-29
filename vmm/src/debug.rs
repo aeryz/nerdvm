@@ -50,8 +50,8 @@ impl<'a> DebugVm<'a> {
                 return Some(BaseStopReason::SwBreak(()));
             }
 
+            println!("here???");
             if self.stepping {
-                self.stepping = false;
                 return Some(BaseStopReason::DoneStep);
             }
 
@@ -220,6 +220,16 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
 
 impl<'a> SingleThreadResume for DebugVm<'a> {
     fn resume(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
+        println!("Got resume back");
+        if self.stepping {
+            self.vm
+                .vcpu_fd
+                .set_guest_debug(&kvm_bindings::kvm_guest_debug {
+                    control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_USE_SW_BP,
+                    ..Default::default()
+                })
+                .unwrap();
+        }
         Ok(())
     }
 
@@ -232,14 +242,15 @@ impl<'a> SingleThreadResume for DebugVm<'a> {
 
 impl<'a> SingleThreadSingleStep for DebugVm<'a> {
     fn step(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
+        println!("Stepping in");
+        self.stepping = true;
         self.vm
             .vcpu_fd
             .set_guest_debug(&kvm_bindings::kvm_guest_debug {
-                control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_SINGLESTEP | KVM_GUESTDBG_USE_SW_BP,
+                control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_USE_SW_BP | KVM_GUESTDBG_SINGLESTEP,
                 ..Default::default()
             })
             .unwrap();
-        self.stepping = true;
         Ok(())
     }
 }
