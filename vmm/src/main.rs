@@ -13,6 +13,7 @@ use linux_loader::loader::KernelLoaderResult;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::{filter::EnvFilter, layer::SubscriberExt};
 use vm_memory::GuestAddress;
+use vm_memory::Bytes;
 use vm_memory::GuestMemoryBackend;
 
 use std::io::Cursor;
@@ -28,12 +29,7 @@ type GuestMemoryMmap = vm_memory::GuestMemoryMmap<()>;
 const RAM_GUEST_ADDR: u64 = 0;
 const KERNEL_IMAGE_MEMSIZE: usize = 128 * 1024 * 1024;
 
-// Memory layout:
-// ----------
-// 0x1000: Boot params
-// 0x2000: Page table
-// 0x3000: Page table
-// 0x4000: Page table
+// Boot data occupies 0x1000; page tables occupy 0x2000..0x6000.
 
 fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
     let guest_memory =
@@ -58,6 +54,57 @@ fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
         .unwrap();
 
     (result, guest_memory)
+}
+
+fn write_page_table_entry(
+    memory: &GuestMemoryMmap,
+    table: u64,
+    index: usize,
+    value: u64,
+) -> anyhow::Result<()> {
+    memory.write_slice(&value.to_le_bytes(), GuestAddress(table + (index as u64) * 8))?;
+    Ok(())
+}
+
+fn create_boot_page_tables(memory: &GuestMemoryMmap) -> anyhow::Result<u64> {
+    const PML4: u64 = 0x2000;
+    const LOW_PDPT: u64 = 0x3000;
+    const PD: u64 = 0x4000;
+    const HIGH_PDPT: u64 = 0x5000;
+    const PRESENT: u64 = 1 << 0;
+    const WRITABLE: u64 = 1 << 1;
+    const HUGE_PAGE: u64 = 1 << 7;
+    const KERNEL_BASE: u64 = 0xffff_ffff_8000_0000;
+    const PAGE_SIZE: u64 = 0x20_0000;
+
+    for table in [PML4, LOW_PDPT, PD, HIGH_PDPT] {
+        memory.write_slice(&[0; 4096], GuestAddress(table))?;
+    }
+
+    // Both virtual ranges share the same physical pages through one directory.
+    let table_flags = PRESENT | WRITABLE;
+    write_page_table_entry(memory, PML4, 0, LOW_PDPT | table_flags)?;
+    write_page_table_entry(memory, LOW_PDPT, 0, PD | table_flags)?;
+    write_page_table_entry(
+        memory,
+        PML4,
+        ((KERNEL_BASE >> 39) & 0x1ff) as usize,
+        HIGH_PDPT | table_flags,
+    )?;
+    write_page_table_entry(
+        memory,
+        HIGH_PDPT,
+        ((KERNEL_BASE >> 30) & 0x1ff) as usize,
+        PD | table_flags,
+    )?;
+
+    // Preserve the initial 256 MiB identity window, also aliased at KERNEL_BASE.
+    for index in 0..128 {
+        let physical_base = (index as u64) * PAGE_SIZE;
+        write_page_table_entry(memory, PD, index, physical_base | table_flags | HUGE_PAGE)?;
+    }
+
+    Ok(PML4)
 }
 
 fn main() {
@@ -96,43 +143,13 @@ fn main() {
         .unwrap();
     vcpu_fd.set_cpuid2(&cpuid).unwrap();
 
-    const PML4: u64 = 0x2000;
-    const PDPT: u64 = 0x3000;
-    const PD: u64 = 0x4000;
-
-    const PRESENT: u64 = 1 << 0;
-    const WRITABLE: u64 = 1 << 1;
-    const HUGE_PAGE: u64 = 1 << 7;
-
-    // Translate a guest physical address into an offset in our host allocation.
-    let ram = unsafe { std::slice::from_raw_parts_mut(host_memory, KERNEL_IMAGE_MEMSIZE) };
-
-    for gpa in [PML4, PDPT, PD] {
-        let offset = (gpa - RAM_GUEST_ADDR) as usize;
-        ram[offset..offset + 4096].fill(0);
-    }
-
-    let mut write_entry = |table_gpa: u64, index: usize, value: u64| {
-        let offset = (table_gpa - RAM_GUEST_ADDR) as usize + index * 8;
-        ram[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    };
-
-    // Each table's first entry covers the low-address range.
-    write_entry(PML4, 0, PDPT | PRESENT | WRITABLE);
-    write_entry(PDPT, 0, PD | PRESENT | WRITABLE);
-
-    // A page-directory entry with bit 7 set maps a 2 MiB page.
-    // Physical base = 0, so virtual address == physical address.
-    for i in 0..128 {
-        let physical_base = (i as u64) * 0x20_0000;
-        write_entry(PD, i, physical_base | PRESENT | WRITABLE | HUGE_PAGE);
-    }
+    let page_table_root = create_boot_page_tables(&guest_memory).unwrap();
 
     // 5. Initialize general purpose and special registers.
     // x86_64 specific registry setup.
     let mut sregs = vcpu_fd.get_sregs().unwrap();
 
-    sregs.cr3 = PML4;
+    sregs.cr3 = page_table_root;
     sregs.cr4 = 1 << 5; // PAE
     sregs.cr0 = (1 << 0) | (1 << 4) | (1 << 5) | (1 << 31);
     sregs.efer = (1 << 8) | (1 << 10); // LME | LMA
@@ -189,3 +206,4 @@ fn main() {
 
     DebugVm::attach_blocking(&mut vm);
 }
+

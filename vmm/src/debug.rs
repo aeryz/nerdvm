@@ -7,27 +7,43 @@ use std::{
 use gdbstub::{
     stub::{BaseStopReason, GdbStub, SingleThreadStopReason, run_blocking},
     target::{
-        Target,
+        Target, TargetError,
         ext::{
             base::{
                 BaseOps,
                 singlethread::{SingleThreadBase, SingleThreadResume, SingleThreadSingleStep},
             },
-            breakpoints::{Breakpoints, SwBreakpoint},
+            breakpoints::{Breakpoints, HwBreakpoint, SwBreakpoint},
         },
     },
 };
 use kvm_bindings::{
-    KVM_GUESTDBG_ENABLE, KVM_GUESTDBG_SINGLESTEP, KVM_GUESTDBG_USE_SW_BP, kvm_debug_exit_arch,
+    KVM_GUESTDBG_ENABLE, KVM_GUESTDBG_SINGLESTEP, KVM_GUESTDBG_USE_HW_BP, KVM_GUESTDBG_USE_SW_BP,
+    kvm_debug_exit_arch, kvm_guest_debug,
 };
 use vm_memory::{Bytes, GuestAddress};
 
 use crate::vmm::Vm;
 
+// TODO: this should walk the page tables instead
+fn debug_guest_address(address: u64) -> GuestAddress {
+    const KERNEL_BASE: u64 = 0xffff_ffff_8000_0000;
+    const MAPPED_SIZE: u64 = 0x1000_0000;
+
+    GuestAddress(
+        if (KERNEL_BASE..KERNEL_BASE + MAPPED_SIZE).contains(&address) {
+            address - KERNEL_BASE
+        } else {
+            address
+        },
+    )
+}
+
 pub struct DebugVm<'a> {
     pub vm: &'a mut Vm,
     pub breakpoints: HashMap<u64, u8>,
     pub stepping: bool,
+    pub current_debug_state: kvm_guest_debug,
 }
 
 impl<'a> DebugVm<'a> {
@@ -36,7 +52,13 @@ impl<'a> DebugVm<'a> {
             vm,
             breakpoints: HashMap::new(),
             stepping: false,
+            current_debug_state: kvm_guest_debug {
+                control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_USE_SW_BP | KVM_GUESTDBG_USE_HW_BP,
+                ..Default::default()
+            },
         };
+
+        debug_vm.update_debug_state(|_| {});
 
         let stub = GdbStub::<DebugVm, _>::new(wait_for_gdb_connection(8080).unwrap());
 
@@ -46,12 +68,17 @@ impl<'a> DebugVm<'a> {
 
     pub fn run(&mut self) -> BaseStopReason<(), u64> {
         let cb = |_: &mut Vm, exit: kvm_debug_exit_arch| {
-            if exit.exception == 3 {
-                return Some(BaseStopReason::SwBreak(()));
+            if exit.exception == 1 {
+                if exit.dr6 & 0xf != 0 {
+                    return Some(BaseStopReason::HwBreak(()));
+                }
+                if self.stepping {
+                    return Some(BaseStopReason::DoneStep);
+                }
             }
 
-            if self.stepping {
-                return Some(BaseStopReason::DoneStep);
+            if exit.exception == 3 {
+                return Some(BaseStopReason::SwBreak(()));
             }
 
             None
@@ -62,6 +89,14 @@ impl<'a> DebugVm<'a> {
 
     pub fn add_breakpoint(&mut self, addr: u64, byte: u8) {
         self.breakpoints.insert(addr, byte);
+    }
+
+    pub fn update_debug_state(&mut self, mut cb: impl FnMut(&mut DebugVm)) {
+        cb(self);
+        self.vm
+            .vcpu_fd
+            .set_guest_debug(&self.current_debug_state)
+            .unwrap();
     }
 }
 
@@ -91,13 +126,41 @@ impl<'a> Breakpoints for DebugVm<'a> {
     fn support_hw_breakpoint(
         &mut self,
     ) -> Option<gdbstub::target::ext::breakpoints::HwBreakpointOps<'_, Self>> {
-        None
+        Some(self)
     }
 
     fn support_hw_watchpoint(
         &mut self,
     ) -> Option<gdbstub::target::ext::breakpoints::HwWatchpointOps<'_, Self>> {
         None
+    }
+}
+
+impl<'a> HwBreakpoint for DebugVm<'a> {
+    fn add_hw_breakpoint(
+        &mut self,
+        addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
+        _kind: <Self::Arch as gdbstub::arch::Arch>::BreakpointKind,
+    ) -> gdbstub::target::TargetResult<bool, Self> {
+        self.update_debug_state(|debug_vm| {
+            debug_vm.current_debug_state.arch.debugreg[0] = addr;
+            debug_vm.current_debug_state.arch.debugreg[7] = 1;
+        });
+
+        Ok(true)
+    }
+
+    fn remove_hw_breakpoint(
+        &mut self,
+        // we don't use addr because we only support a single hw bp right now
+        _addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
+        _kind: <Self::Arch as gdbstub::arch::Arch>::BreakpointKind,
+    ) -> gdbstub::target::TargetResult<bool, Self> {
+        self.update_debug_state(|debug_vm| {
+            debug_vm.current_debug_state.arch.debugreg[7] = 0;
+        });
+
+        Ok(true)
     }
 }
 
@@ -108,17 +171,17 @@ impl<'a> SwBreakpoint for DebugVm<'a> {
         addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
         _kind: <Self::Arch as gdbstub::arch::Arch>::BreakpointKind,
     ) -> gdbstub::target::TargetResult<bool, Self> {
+        let physical = debug_guest_address(addr);
         let mut byte = [0u8];
-        let _ = self
-            .vm
+        self.vm
             .guest_memory
-            .read(&mut byte, GuestAddress(addr))
-            .unwrap();
+            .read_slice(&mut byte, physical)
+            .map_err(|_| TargetError::NonFatal)?;
 
         self.vm
             .guest_memory
-            .write(&[0xcc], GuestAddress(addr))
-            .unwrap();
+            .write_slice(&[0xcc], physical)
+            .map_err(|_| TargetError::NonFatal)?;
 
         self.add_breakpoint(addr, byte[0]);
 
@@ -131,11 +194,12 @@ impl<'a> SwBreakpoint for DebugVm<'a> {
         addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
         _kind: <Self::Arch as gdbstub::arch::Arch>::BreakpointKind,
     ) -> gdbstub::target::TargetResult<bool, Self> {
-        let byte = self.breakpoints.remove(&addr).unwrap();
+        let byte = *self.breakpoints.get(&addr).ok_or(TargetError::NonFatal)?;
         self.vm
             .guest_memory
-            .write(&[byte], GuestAddress(addr))
-            .unwrap();
+            .write_slice(&[byte], debug_guest_address(addr))
+            .map_err(|_| TargetError::NonFatal)?;
+        self.breakpoints.remove(&addr);
         Ok(true)
     }
 }
@@ -194,18 +258,22 @@ impl<'a> SingleThreadBase for DebugVm<'a> {
     ) -> gdbstub::target::TargetResult<usize, Self> {
         self.vm
             .guest_memory
-            .read_slice(data, GuestAddress(start_addr))
-            .unwrap();
+            .read_slice(data, debug_guest_address(start_addr))
+            .map_err(|_| TargetError::NonFatal)?;
         Ok(data.len())
     }
 
-    #[tracing::instrument(level = "debug", target = "gdb", skip(self, _data))]
+    #[tracing::instrument(level = "debug", target = "gdb", skip(self, data))]
     fn write_addrs(
         &mut self,
-        _start_addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
-        _data: &[u8],
+        start_addr: <Self::Arch as gdbstub::arch::Arch>::Usize,
+        data: &[u8],
     ) -> gdbstub::target::TargetResult<(), Self> {
-        todo!()
+        self.vm
+            .guest_memory
+            .write_slice(data, debug_guest_address(start_addr))
+            .map_err(|_| TargetError::NonFatal)?;
+        Ok(())
     }
 
     fn support_resume(
@@ -219,13 +287,10 @@ impl<'a> SingleThreadResume for DebugVm<'a> {
     #[tracing::instrument(level = "debug", target = "gdb", skip_all)]
     fn resume(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
         if self.stepping {
-            self.vm
-                .vcpu_fd
-                .set_guest_debug(&kvm_bindings::kvm_guest_debug {
-                    control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_USE_SW_BP,
-                    ..Default::default()
-                })
-                .unwrap();
+            self.stepping = false;
+            self.update_debug_state(|debug_vm| {
+                debug_vm.current_debug_state.control &= !KVM_GUESTDBG_SINGLESTEP;
+            });
         }
         Ok(())
     }
@@ -241,13 +306,9 @@ impl<'a> SingleThreadSingleStep for DebugVm<'a> {
     #[tracing::instrument(level = "debug", target = "gdb", skip_all)]
     fn step(&mut self, _signal: Option<gdbstub::common::Signal>) -> Result<(), Self::Error> {
         self.stepping = true;
-        self.vm
-            .vcpu_fd
-            .set_guest_debug(&kvm_bindings::kvm_guest_debug {
-                control: KVM_GUESTDBG_ENABLE | KVM_GUESTDBG_USE_SW_BP | KVM_GUESTDBG_SINGLESTEP,
-                ..Default::default()
-            })
-            .unwrap();
+        self.update_debug_state(|debug_vm| {
+            debug_vm.current_debug_state.control |= KVM_GUESTDBG_SINGLESTEP;
+        });
         Ok(())
     }
 }
