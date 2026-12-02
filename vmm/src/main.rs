@@ -12,8 +12,8 @@ use linux_loader::loader::KernelLoader;
 use linux_loader::loader::KernelLoaderResult;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::{filter::EnvFilter, layer::SubscriberExt};
-use vm_memory::GuestAddress;
 use vm_memory::Bytes;
+use vm_memory::GuestAddress;
 use vm_memory::GuestMemoryBackend;
 
 use std::io::Cursor;
@@ -48,6 +48,14 @@ fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
     let mut params = boot_params::default();
     let setup_header = result.setup_header.as_ref().unwrap().clone();
     params.hdr = setup_header;
+    let cmdline_addr = 0x20000u64;
+    guest_memory
+        .write_slice(
+            b"acpi=off nokaslr console=ttyS0,115200",
+            GuestAddress(cmdline_addr),
+        )
+        .unwrap();
+    params.hdr.cmd_line_ptr = cmdline_addr as u32;
 
     let boot_params = BootParams::new(&params, GuestAddress(0x1000));
     LinuxBootConfigurator::write_bootparams::<GuestMemoryMmap>(&boot_params, &guest_memory)
@@ -62,7 +70,10 @@ fn write_page_table_entry(
     index: usize,
     value: u64,
 ) -> anyhow::Result<()> {
-    memory.write_slice(&value.to_le_bytes(), GuestAddress(table + (index as u64) * 8))?;
+    memory.write_slice(
+        &value.to_le_bytes(),
+        GuestAddress(table + (index as u64) * 8),
+    )?;
     Ok(())
 }
 
@@ -206,4 +217,3 @@ fn main() {
 
     DebugVm::attach_blocking(&mut vm);
 }
-

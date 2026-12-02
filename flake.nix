@@ -34,6 +34,8 @@
           DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT = yes;
           GDB_SCRIPTS = yes;
           RANDOMIZE_BASE = no;
+          SERIAL_8250 = yes;
+          SERIAL_8250_CONSOLE = yes;
         };
       }).overrideAttrs (old: {
         postPatch = (old.postPatch or "") + ''
