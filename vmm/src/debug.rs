@@ -47,7 +47,7 @@ pub struct DebugVm<'a> {
 }
 
 impl<'a> DebugVm<'a> {
-    pub fn attach_blocking(vm: &mut Vm) {
+    pub fn attach_blocking(vm: &mut Vm, port: u16) {
         let mut debug_vm = DebugVm {
             vm,
             breakpoints: HashMap::new(),
@@ -60,7 +60,7 @@ impl<'a> DebugVm<'a> {
 
         debug_vm.update_debug_state(|_| {});
 
-        let stub = GdbStub::<DebugVm, _>::new(wait_for_gdb_connection(8080).unwrap());
+        let stub = GdbStub::<DebugVm, _>::new(wait_for_gdb_connection(port).unwrap());
 
         stub.run_blocking::<MyGdbBlockingEventLoop>(&mut debug_vm)
             .unwrap();

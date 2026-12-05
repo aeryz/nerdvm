@@ -1,6 +1,7 @@
 mod debug;
 mod vmm;
 
+use gdbstub_arch::x86::reg::id::X86SegmentRegId::FS;
 use kvm_bindings::KVM_GUESTDBG_ENABLE;
 use kvm_bindings::KVM_GUESTDBG_USE_SW_BP;
 use kvm_ioctls::Kvm;
@@ -29,14 +30,32 @@ type GuestMemoryMmap = vm_memory::GuestMemoryMmap<()>;
 const RAM_GUEST_ADDR: u64 = 0;
 const KERNEL_IMAGE_MEMSIZE: usize = 128 * 1024 * 1024;
 
+use clap::Parser;
+
+/// Simple program to greet a person
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+struct Args {
+    /// Kernel image to be booted
+    #[arg(long)]
+    kernel: String,
+
+    /// How much physical memory the guest will have in MiB
+    #[arg(long)]
+    memory_mib: u16,
+
+    /// Gdb server's port
+    #[arg(long, default_value_t = 8080)]
+    gdb_port: u16,
+}
+
 // Boot data occupies 0x1000; page tables occupy 0x2000..0x6000.
 
-fn create_memory() -> (KernelLoaderResult, GuestMemoryMmap) {
+fn create_memory(kernel_path: &str) -> (KernelLoaderResult, GuestMemoryMmap) {
     let guest_memory =
         GuestMemoryMmap::from_ranges(&[(GuestAddress(RAM_GUEST_ADDR), KERNEL_IMAGE_MEMSIZE)])
             .unwrap();
-    let mut kernel_image = vec![];
-    kernel_image.extend_from_slice(include_bytes!("../../result/bzImage"));
+    let kernel_image = std::fs::read(kernel_path).unwrap();
     let result = linux_loader::loader::BzImage::load(
         &guest_memory,
         None,
@@ -127,7 +146,9 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
 
-    let (kernel_loader_result, guest_memory) = create_memory();
+    let args = Args::parse();
+
+    let (kernel_loader_result, guest_memory) = create_memory(&args.kernel);
 
     let kvm = Kvm::new().unwrap();
     let vm = kvm.create_vm().unwrap();
@@ -215,5 +236,5 @@ fn main() {
         guest_memory,
     };
 
-    DebugVm::attach_blocking(&mut vm);
+    DebugVm::attach_blocking(&mut vm, args.gdb_port);
 }

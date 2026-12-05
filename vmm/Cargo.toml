@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.104"
+clap = { version = "4.6.10", features = ["derive"] }
 elf = "0.8.0"
 gdbstub = "0.7.10"
 gdbstub_arch = "0.3.3"
