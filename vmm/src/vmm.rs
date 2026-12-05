@@ -45,9 +45,9 @@ impl Vm {
         loop {
             let exit_reason = self.vcpu_fd.run().expect("run failed");
             match exit_reason {
-                VcpuExit::IoIn(addr, mut out) => {
+                VcpuExit::IoIn(addr, out) => {
                     if addr == CONFIG_DATA {
-                        out.write(&[0xff]).unwrap();
+                        out.fill(0xff);
                     }
                     println!(
                         "regs at config data in: 0x{:x}",
@@ -65,10 +65,10 @@ impl Vm {
                 }
                 VcpuExit::MmioRead(addr, mut _out) => {
                     let regs = self.vcpu_fd.get_regs().unwrap();
-                    println!("mmio read happened at {addr}, {:x}", regs.rip);
+                    println!("mmio read happened at 0x{addr:x}, {:x}", regs.rip);
                 }
-                VcpuExit::MmioWrite(_addr, _data) => {
-                    println!("mmio write happened boss");
+                VcpuExit::MmioWrite(addr, data) => {
+                    println!("mmio write happened at 0x{addr:x} with data {data:?}");
                 }
                 VcpuExit::Hlt => {
                     panic!("halt??");
@@ -118,6 +118,18 @@ impl VmBuilder {
         raw_boot_params.hdr = setup_header;
         guest_memory.write_slice(BOOT_CMDLINE_DEFAULT, BOOT_CMDLINE_PTR_ADDR)?;
         raw_boot_params.hdr.cmd_line_ptr = BOOT_CMDLINE_PTR_ADDR.raw_value() as u32;
+
+        raw_boot_params.e820_table[0] = linux_loader::bootparam::boot_e820_entry {
+            addr: 0,
+            size: 1 * 1024 * 1024,
+            r#type: 2, // reserved
+        };
+        raw_boot_params.e820_table[1] = linux_loader::bootparam::boot_e820_entry {
+            addr: 1 * 1024 * 1024,
+            size: (memory_mib as u64 - 1) * 1024 * 1024,
+            r#type: 1, // usable ram
+        };
+        raw_boot_params.e820_entries = 2;
 
         let boot_params = BootParams::new(&raw_boot_params, BOOT_PARAMS_ADDR);
         LinuxBootConfigurator::write_bootparams(&boot_params, &guest_memory)?;

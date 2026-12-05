@@ -31,8 +31,8 @@ The output contains `bzImage`, an unstripped `vmlinux` with debug information,
 #### Boot Linux to userspace
 
 - [x] Build the debug kernel.
-- [ ] Implement gdbstub for debugging.
-- [ ] Complete the x86 Linux boot.
+- [x] Implement gdbstub for debugging.
+- [x] Complete the x86 Linux boot.
 - [ ] Implement a serial console with UART.
 - [ ] Provide interrupt-controller and timer support.
 - [ ] Load a minimal initramfs with a working `/init`, mount `/proc`, `/sys`,
