@@ -164,45 +164,28 @@ impl VmBuilder {
         const PML4: u64 = 0x2000;
         const LOW_PDPT: u64 = 0x3000;
         const PD: u64 = 0x4000;
-        const HIGH_PDPT: u64 = 0x5000;
         const PRESENT: u64 = 1 << 0;
         const WRITABLE: u64 = 1 << 1;
         const HUGE_PAGE: u64 = 1 << 7;
-        const KERNEL_BASE: u64 = 0xffff_ffff_8000_0000;
         const PAGE_SIZE: u64 = 0x20_0000;
 
-        for table in [PML4, LOW_PDPT, PD, HIGH_PDPT] {
+        for table in [PML4, LOW_PDPT, PD] {
             self.guest_memory
                 .write_slice(&[0; 4096], GuestAddress(table))?;
         }
 
-        // Both virtual ranges share the same physical pages through one directory.
+        // Only the low identity mapping is enabled.
         let table_flags = PRESENT | WRITABLE;
         self.write_page_table_entry(PML4, 0, LOW_PDPT | table_flags)?;
         self.write_page_table_entry(LOW_PDPT, 0, PD | table_flags)?;
-        self.write_page_table_entry(
-            PML4,
-            ((KERNEL_BASE >> 39) & 0x1ff) as usize,
-            HIGH_PDPT | table_flags,
-        )?;
-        self.write_page_table_entry(
-            HIGH_PDPT,
-            ((KERNEL_BASE >> 30) & 0x1ff) as usize,
-            PD | table_flags,
-        )?;
 
-        // Preserve the initial 256 MiB identity window, also aliased at KERNEL_BASE.
+        // Preserve the initial 256 MiB identity window.
         for index in 0..128 {
             let physical_base = (index as u64) * PAGE_SIZE;
             self.write_page_table_entry(PD, index, physical_base | table_flags | HUGE_PAGE)?;
         }
 
-        let mut sregs = self
-            .vcpu_fd
-            .as_ref()
-            .expect("vcpu exists")
-            .get_sregs()
-            .unwrap();
+        let mut sregs = self.vcpu_fd.as_ref().expect("vcpu exists").get_sregs()?;
 
         sregs.cr3 = PML4;
         sregs.cr4 = 1 << 5; // PAE
@@ -241,8 +224,7 @@ impl VmBuilder {
         self.vcpu_fd
             .as_ref()
             .expect("vcpu exists")
-            .set_sregs(&sregs)
-            .unwrap();
+            .set_sregs(&sregs)?;
 
         Ok(self)
     }
