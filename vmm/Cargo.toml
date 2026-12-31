@@ -5,4 +5,6 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+kvm-bindings = "0.14.2"
 kvm-ioctls = "0.25.1"
+libc = "0.2.192"

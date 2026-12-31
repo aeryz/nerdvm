@@ -52,7 +52,9 @@ name = "vmm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "kvm-bindings",
  "kvm-ioctls",
+ "libc",
 ]
 
 [[package]]
